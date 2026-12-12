@@ -1,0 +1,12 @@
+workflows:
+  jarvis-ios:
+    name: Jarvis unsigned iPhone
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: latest
+    scripts:
+      - name: Build and package
+        script: bash build.sh
+    artifacts:
+      - Jarvis.ipa

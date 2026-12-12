@@ -253,42 +253,7 @@ struct JarvisApp: App {
     @Environment(\.scenePhase) private var scene
     var body: some Scene {
         WindowGroup {
-            ScrollView {
-                VStack(spacing:20) {
-                    Text("bydai   /   jarvis").font(.title2.monospaced()).foregroundStyle(.cyan)
-                    Text(ai.status).font(.headline).multilineTextAlignment(.center)
-                    Button { if ai.active { ai.end() } else { ai.start(test:false) } } label: {
-                        VStack {
-                            Image(systemName:ai.active ? "stop.fill" : "waveform").font(.largeTitle)
-                            Text(ai.active ? "stop" : "start").font(.headline)
-                        }.frame(width:145,height:145).background(.cyan.opacity(0.1),in:Circle())
-                        .overlay(Circle().stroke(.cyan,lineWidth:2)).shadow(color:.cyan.opacity(0.4),radius:14)
-                    }.tint(.cyan)
-                    ProgressView(value:ai.level).tint(.cyan)
-                    Text(ai.route).font(.footnote.monospaced()).frame(maxWidth:.infinity,alignment:.leading)
-                    if !ai.reply.isEmpty {
-                        VStack(alignment:.leading,spacing:8) {
-                            Text(ai.question).foregroundStyle(.cyan)
-                            Text(ai.reply)
-                        }.frame(maxWidth:.infinity,alignment:.leading)
-                    }
-                    GroupBox {
-                        Picker("mic",selection:$ai.input) {
-                            Text("prefer bluetooth").tag("")
-                            ForEach(ai.choices.keys.sorted(),id:\.self) { id in Text(ai.choices[id] ?? id).tag(id) }
-                        }
-                        Button("test mic · 4 seconds"){ ai.start(test:true) }.buttonStyle(.bordered)
-                        SecureField("jarvis access key",text:$ai.key).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
-                        HStack {
-                            Button("save key"){ ai.status = Vault.save(ai.key.trimmingCharacters(in:.whitespacesAndNewlines)) ? "saved on this iphone" : "keychain unavailable" }
-                            Spacer()
-                            Button("forget",role:.destructive){ ai.forget() }
-                        }.padding(.top,8)
-                    }.disabled(ai.active)
-                    Text("test stays on this phone. start sends speech and recent chat to your cloudflare worker. keep the app open. say “jarvis stop” or tap stop.").font(.footnote).foregroundStyle(.secondary)
-                }.padding(24)
-            }
-            .background(Color(red:0.025,green:0.055,blue:0.105).ignoresSafeArea())
+            VoiceHome(ai: ai)
             .preferredColorScheme(.dark)
             .onChange(of:scene) { state in if state == .background && ai.active { ai.end("mic off · app in background") } }
             .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)){ note in
@@ -300,5 +265,191 @@ struct JarvisApp: App {
                 else { ai.updateRoute() }
             }
         }
+    }
+}
+
+private let ice = Color(red:0.35,green:0.94,blue:0.95)
+private let ink = Color(red:0.025,green:0.044,blue:0.085)
+
+private struct VoiceField: View {
+    let active: Bool
+    let level: Double
+    let processing: Bool
+    let accent: Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: active ? 1.0/24 : 1.0/10, paused: reduced)) { clock in
+            let t = reduced ? 0.0 : clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 628.318530718)
+            Canvas { context, size in
+                let radius = Double(min(size.width,size.height)) * 0.48
+                let power = reduced ? 0 : level
+                let speed = active ? (processing ? 2.0 : 1.2) : 0.3
+                let phase = speed * t
+                context.translateBy(x:size.width/2,y:size.height/2)
+                let colour = GraphicsContext.Shading.linearGradient(
+                    Gradient(colors:[Color(red:0.34,green:0.42,blue:1),accent,.white,accent]),
+                    startPoint:CGPoint(x:-radius,y:radius),endPoint:CGPoint(x:radius,y:-radius))
+                for i in 0..<120 {
+                    let a = Double(i) * .pi / 60
+                    let major = i % 10 == 0
+                    let r = major ? 0.94 : 0.979
+                    var tick = Path()
+                    tick.move(to:CGPoint(x:radius*r*cos(a),y:radius*r*sin(a)))
+                    tick.addLine(to:CGPoint(x:radius*cos(a),y:radius*sin(a)))
+                    context.stroke(tick,with:.color(accent.opacity(major ? 0.7 : 0.24)),lineWidth:1)
+                }
+                context.blendMode = .plusLighter
+                for ring in 0..<26 {
+                    let u = Double(ring)/25
+                    var path = Path()
+                    for n in 0...128 {
+                        let a = Double(n) * .pi / 64
+                        let ripple = sin(3*a + phase + 4*u) * (0.065 + 0.08*power)
+                        let wave = cos(5*a - phase + 3*u) * 0.035
+                        let r = radius * (0.46 + 0.24*u + ripple + wave + power*0.05)
+                        let point = CGPoint(x:r*cos(a),y:r*sin(a))
+                        if n == 0 { path.move(to:point) } else { path.addLine(to:point) }
+                    }
+                    path.closeSubpath()
+                    context.opacity = ring % 5 == 0 ? 0.64 : 0.23
+                    context.stroke(path,with:colour,lineWidth:0.85)
+                }
+                context.opacity = 1
+                for i in 0..<3 {
+                    let angle = phase + Double(i)*2.0943951
+                    let x = radius * 0.89 * cos(angle)
+                    let y = radius * 0.89 * sin(angle)
+                    context.fill(Path(ellipseIn:CGRect(x:x-2,y:y-2,width:4,height:4)),with:.color(accent))
+                }
+            }
+        }
+        .background(RadialGradient(colors:[accent.opacity(0.06),accent.opacity(0.18),.clear],center:.center,startRadius:5,endRadius:132))
+        .overlay {
+            Image(systemName: processing ? "ellipsis" : active ? "waveform" : "mic.fill")
+                .font(.system(size:31,weight:.medium)).foregroundStyle(.white)
+                .shadow(color:accent,radius:10)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+@MainActor
+private struct VoiceHome: View {
+    @ObservedObject var ai: Assistant
+    @State private var settings = false
+    @State private var confirmForget = false
+    private var thinking: Bool { ai.status == "thinking" }
+    private var accent: Color {
+        if thinking { return Color(red:0.77,green:0.60,blue:1) }
+        if ai.status == "replying" || ai.status == "using iphone voice" { return Color(red:0.38,green:0.65,blue:1) }
+        return ice
+    }
+    private var needsKey: Bool { ai.key.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
+    private var heading: String {
+        if ai.active { return ai.status }
+        if !["ready","mic off","saved on this iphone","key and chat cleared"].contains(ai.status) { return "session ended" }
+        return needsKey ? "welcome, cammy" : "ready, sir"
+    }
+    private var caption: String {
+        if ai.active { return ai.route }
+        if heading == "session ended" { return ai.status }
+        if needsKey { return "add your access key to get started" }
+        if ["ready","mic off","saved on this iphone"].contains(ai.status) { return "tap below to start a conversation" }
+        return ai.status
+    }
+    private func toggle() {
+        if ai.active { ai.end() }
+        else if needsKey { settings = true }
+        else { ai.start(test:false) }
+    }
+    var body: some View {
+        VStack(spacing:0) {
+            HStack(spacing:12) {
+                Image(systemName:"waveform").font(.title2.bold()).foregroundStyle(ice)
+                Text("jarvis").font(.system(size:27,weight:.semibold,design:.rounded))
+                Text("bydai").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Spacer()
+                Button { settings = true } label: {
+                    Image(systemName:"slider.horizontal.3").frame(width:46,height:46)
+                        .background(.white.opacity(0.08),in:Circle())
+                }.disabled(ai.active).accessibilityLabel("audio and settings")
+            }.padding(.horizontal,22).padding(.vertical,8)
+            GeometryReader { geo in
+                ScrollView(showsIndicators:false) {
+                    VStack(spacing:14) {
+                        Spacer(minLength:4)
+                        VoiceField(active:ai.active,level:ai.level,processing:thinking,accent:accent)
+                            .frame(height:min(305,max(178,geo.size.height*0.5)))
+                        Text(heading).font(.system(.title,design:.rounded,weight:.semibold))
+                            .multilineTextAlignment(.center)
+                        Text(caption).font(.subheadline).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center).lineSpacing(4)
+                        if ai.active {
+                            ProgressView(value:ai.level).tint(accent).frame(maxWidth:180)
+                                .accessibilityLabel("microphone level")
+                        }
+                        Spacer(minLength:8)
+                        if !ai.reply.isEmpty {
+                            VStack(alignment:.leading,spacing:12) {
+                                Text(ai.question).font(.subheadline).foregroundStyle(.secondary)
+                                HStack(alignment:.top,spacing:10) {
+                                    Image(systemName:"waveform").foregroundStyle(ice)
+                                    Text(ai.reply).lineSpacing(4).textSelection(.enabled)
+                                }
+                            }.frame(maxWidth:.infinity,alignment:.leading).padding(18)
+                            .background(.white.opacity(0.055),in:RoundedRectangle(cornerRadius:22))
+                            .overlay(RoundedRectangle(cornerRadius:22).stroke(.white.opacity(0.09)))
+                        }
+                    }.padding(.horizontal,22).frame(minHeight:geo.size.height)
+                }
+            }
+            Button(action:toggle) {
+                Label(ai.active ? "end session" : needsKey ? "set up jarvis" : "start conversation",
+                      systemImage:ai.active ? "stop.fill" : needsKey ? "key.fill" : "mic.fill")
+                    .font(.headline).frame(maxWidth:.infinity).padding(.vertical,19)
+                    .foregroundStyle(ink).background(ai.active ? Color(red:1,green:0.61,blue:0.56) : ice,in:Capsule())
+            }.buttonStyle(.plain).padding(.horizontal,22).padding(.vertical,14)
+            Text(ai.active ? "say “jarvis stop” to finish" : "keep the app open during a session")
+                .font(.footnote).foregroundStyle(.secondary).padding(.bottom,10)
+        }
+        .background(LinearGradient(colors:[Color(red:0.045,green:0.10,blue:0.16),ink,.black],startPoint:.top,endPoint:.bottom).ignoresSafeArea())
+        .tint(ice)
+        .sheet(isPresented:$settings) { preferences }
+    }
+
+    private var preferences: some View {
+        NavigationStack {
+            Form {
+                Section("audio") {
+                    Picker("microphone",selection:$ai.input) {
+                        Text("prefer bluetooth").tag("")
+                        ForEach(ai.choices.keys.sorted(),id:\.self) { id in Text(ai.choices[id] ?? id).tag(id) }
+                    }
+                    Button { settings = false; ai.start(test:true) } label: {
+                        Label("test mic · 4 seconds",systemImage:"waveform")
+                    }
+                    Text("the test plays back locally. available microphones appear after the first test.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("access") {
+                    SecureField("jarvis access key",text:$ai.key)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("save on this iphone") {
+                        let clean = ai.key.trimmingCharacters(in:.whitespacesAndNewlines)
+                        if Vault.save(clean) { ai.key = clean; ai.status = "saved on this iphone"; settings = false }
+                        else { ai.status = "keychain unavailable" }
+                    }.disabled(needsKey)
+                    if ai.status == "keychain unavailable" { Text(ai.status).foregroundStyle(.orange) }
+                    Button("forget key and chat",role:.destructive) { confirmForget = true }
+                        .confirmationDialog("clear the saved key and chat?",isPresented:$confirmForget,titleVisibility:.visible) {
+                            Button("clear both",role:.destructive) { ai.forget() }
+                        }
+                }
+                Section("privacy") {
+                    Text("starting a conversation sends speech and recent chat to your cloudflare worker. the mic switches off when you leave the app.").font(.footnote)
+                }
+            }.navigationTitle("settings")
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("done"){ settings = false } } }
+        }.tint(ice)
     }
 }
